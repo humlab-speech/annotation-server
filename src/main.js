@@ -9,6 +9,7 @@ import dotenv from "dotenv";
 import VispAuth from './authModules/visp.module.js';
 import { safePathComponent, safeJoinedPath } from './pathSecurity.js';
 import { findAssignedBundle, mediaBaseUrl } from './bundleAccess.js';
+import { startHeartbeat } from './heartbeat.js';
 import { annotationVersion, annotationProblem, levelProblem, outsideLevelChange, isStrictBase64, isSsff, logSafe } from './saveValidation.js';
 
 //the only media file type getBundle() hands out URLs for
@@ -183,6 +184,12 @@ class AnnotationServer {
       },
     });
 
+    //keeps silent connections open through proxies' idle timeouts, and drops dead ones
+    startHeartbeat(wss, {
+      onTerminate: () => this.addLog('Terminating websocket that stopped answering pings', 'debug'),
+    });
+    this.closeClientsOnShutdown(wss);
+
     wss.on('connection', async (ws, req) => {
       this.addLog('Client connected');
 
@@ -291,6 +298,31 @@ class AnnotationServer {
         this.addLog('Close code: '+code+', reason: '+reason, "debug");
       });
     });
+  }
+
+  /**
+   * On SIGTERM/SIGINT (systemd stop, restart, upgrade) close every client with 1012
+   * "Service Restart" rather than letting the process exit under them: clients see a
+   * deliberate close they can reconnect from, not a dropped connection.
+   */
+  closeClientsOnShutdown(wss) {
+    let shuttingDown = false;
+    const shutdown = (signal) => {
+      if(shuttingDown) {
+        return;
+      }
+      shuttingDown = true;
+      this.addLog('Received '+signal+', closing '+wss.clients.size+' websocket client(s)');
+      for(const ws of wss.clients) {
+        ws.close(1012, 'Server restarting');
+      }
+      //give the close frames a moment to go out; do not wait for slow clients
+      setTimeout(() => process.exit(0), 500).unref();
+      wss.close();
+      this.server?.close();
+    };
+    process.once('SIGTERM', () => shutdown('SIGTERM'));
+    process.once('SIGINT', () => shutdown('SIGINT'));
   }
 
   getProtocol(ws, request) {
