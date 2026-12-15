@@ -1,4 +1,5 @@
-FROM docker.io/library/node:24.22.2-trixie-slim
+ARG NODE_IMAGE=docker.io/library/node:24.22.2-trixie-slim
+FROM ${NODE_IMAGE}
 
 # Patch the Debian packages past the tag's build date. npm stays: the prod
 # quadlet runs 'npm start' and dev mode 'npm run dev' (nodemon).
